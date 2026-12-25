@@ -113,6 +113,12 @@ public final class ToolResultBlock extends ContentBlock {
         return executionDetails;
     }
 
+    /** An explicit provider observation that the external effect cannot be confirmed. */
+    public boolean hasUnknownOutcome() {
+        return executionDetails != null
+                && executionDetails.outcome() == ToolExecutionDetails.Outcome.UNKNOWN;
+    }
+
     public ToolResultBlock withExecutionDetails(ToolExecutionDetails details) {
         return new ToolResultBlock(id, name, output, metadata, state, details);
     }
@@ -187,6 +193,26 @@ public final class ToolResultBlock extends ContentBlock {
      */
     public ToolResultState getState() {
         return state;
+    }
+
+    /** Resolve the final state of a returned local tool invocation, including plain text results. */
+    public ToolResultState completedState() {
+        if (isSuspended()) {
+            return ToolResultState.SUSPENDED;
+        }
+        if (getState() != null && getState() != ToolResultState.RUNNING) {
+            return getState();
+        }
+        if (getOutput() != null
+                && getOutput().stream()
+                        .anyMatch(
+                                b ->
+                                        b instanceof TextBlock tb
+                                                && tb.getText() != null
+                                                && tb.getText().startsWith("[ERROR]"))) {
+            return ToolResultState.ERROR;
+        }
+        return ToolResultState.SUCCESS;
     }
 
     /**
