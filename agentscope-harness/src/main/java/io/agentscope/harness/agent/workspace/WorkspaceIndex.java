@@ -15,20 +15,16 @@
  */
 package io.agentscope.harness.agent.workspace;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
+import java.sql.*;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Best-effort SQLite index for the local workspace.
@@ -63,6 +59,7 @@ public class WorkspaceIndex implements AutoCloseable {
     /**
      * Path prefixes (workspace-relative) that are eligible for indexing.
      * Only files under one of these prefixes will be tracked.
+     * agents/memory/
      */
     private static final List<String> INDEXED_PREFIXES =
             List.of(WorkspaceConstants.AGENTS_DIR + "/", WorkspaceConstants.MEMORY_DIR + "/");
@@ -90,7 +87,9 @@ public class WorkspaceIndex implements AutoCloseable {
             Path indexDir = workspaceRoot.resolve(INDEX_DIR);
             Files.createDirectories(indexDir);
             Path dbFile = indexDir.resolve(INDEX_DB);
+            //jdbc:sqlite ""  index
             String url = "jdbc:sqlite:" + dbFile.toAbsolutePath();
+            // 创建一个.db 来连接
             Connection c = DriverManager.getConnection(url);
             idx = new WorkspaceIndex(c);
             try (Statement st = c.createStatement()) {
@@ -131,7 +130,7 @@ public class WorkspaceIndex implements AutoCloseable {
                             + "key TEXT PRIMARY KEY,"
                             + "value TEXT"
                             + ")");
-            // Record schema version (INSERT OR IGNORE so we only write it once)
+            // 记录模式版本（使用插入或忽略操作，这样只需写入一次）
             st.executeUpdate(
                     "INSERT OR IGNORE INTO index_state(key, value) VALUES ('schema_version', '"
                             + SCHEMA_VERSION

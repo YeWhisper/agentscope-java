@@ -161,11 +161,6 @@ public class InterruptionExample {
     static class MonitoringMiddleware implements MiddlewareBase {
 
         @Override
-        public Set<ExtensionPoint> activePoints() {
-            return EnumSet.of(ExtensionPoint.ON_AGENT, ExtensionPoint.ON_ACTING);
-        }
-
-        @Override
         public Flux<AgentEvent> onAgent(
                 Agent agent,
                 RuntimeContext ctx,

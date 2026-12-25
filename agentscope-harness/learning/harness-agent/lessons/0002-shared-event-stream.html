@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>读懂 HarnessAgent · 第 2 课</title><link rel="stylesheet" href="../assets/lesson.css"></head><body><main>
+<nav><a href="0001-call-main-flow.html">上一课：调用入口</a><a href="../reference/main-flow.html">源码速查</a><a href="#practice">检查理解</a></nav>
+<div class="eyebrow">HARNESSAGENT · LESSON 02 · 约 4 分钟</div><h1>进入 ReActAgent：从事件流取出回复</h1>
+<p class="lead">这一层的关键：call 和 streamEvents 使用同一个核心执行流。call 从其中提取最终回复，streamEvents 则把过程事件也交给调用方。</p>
+<section><h2>call 继续把执行动作往下传</h2><pre><code>public Mono&lt;Msg&gt; call(List&lt;Msg&gt; msgs, RuntimeContext context) {
+    return callInternal(msgs, context, this::doCall);
+}</code></pre><p><code>this</code> 是当前的 ReActAgent，<code>this::doCall</code> 被作为回调传入。它会一路传到生命周期管理中，再被调用。</p><p class="muted">主要阅读材料：<a href="../../../../agentscope-core/src/main/java/io/agentscope/core/ReActAgent.java">ReActAgent.java</a>，第 1101、1264 行。</p></section>
+<section><h2>callInternal 决定把什么交给调用方</h2><pre><code>protected Mono&lt;Msg&gt; callInternal(
+        List&lt;Msg&gt; msgs, RuntimeContext context,
+        Function&lt;List&lt;Msg&gt;, Mono&lt;Msg&gt;&gt; doCallFn) {
+    return buildAgentStream(msgs, context, doCallFn)
+            .filter(e -&gt; e instanceof AgentResultEvent)
+            .cast(AgentResultEvent.class)
+            .map(AgentResultEvent::getResult)
+            .takeLast(1)
+            .next();
+}</code></pre><table><thead><tr><th>操作</th><th>这里的含义</th></tr></thead><tbody>
+<tr><td>buildAgentStream</td><td>构建包含整个执行过程的 Flux&lt;AgentEvent&gt;。</td></tr>
+<tr><td>filter / cast</td><td>只保留最终结果事件，按该类型继续处理。</td></tr>
+<tr><td>map(getResult)</td><td>取出结果事件里面的 Msg。</td></tr>
+<tr><td>takeLast(1)</td><td>等待正常完成，保留最后一个结果；失败时错误仍会向上传递。</td></tr>
+<tr><td>next()</td><td>把剩下的最多一个结果转成 Mono&lt;Msg&gt;。</td></tr></tbody></table>
+<div class="callout">这些 filter 操作影响调用方能收到什么。模型、工具和中间件仍然在同一条底层执行流程中运行。</div>
+<p>对照第 1464 行的 <code>streamEvents</code>：它直接返回 <code>buildAgentStream(msgs, context, this::doCall)</code>，没有这层结果筛选。两者各自订阅时会发起各自的执行，这里说的是复用执行实现。</p></section>
+<section><h2>执行动作最终在哪里被调用？</h2><ol class="flow">
+<li><code>buildAgentStream</code> 在订阅时准备执行身份及运行控制，进入 <code>buildIdentifiedAgentStream</code>。</li>
+<li><code>buildIdentifiedAgentStream</code> 把 <code>ON_AGENT</code> 中间件包在 core 外面。普通放行路径进入 core。</li>
+<li>core 调用 <code>runLifecycle(input.msgs(), doCallFn)</code>。该方法位于父类 AgentBase，管理执行生命周期。</li>
+<li>经过资源获取和调用前处理，<code>executeCallBody</code> 中的 <code>.flatMap(doCallFn)</code> 才调用前面传入的 <code>this::doCall</code>。</li>
+<li>正常有回复时，结果被包装成 <code>AgentResultEvent</code>，再由前面的 callInternal 取出 Msg。</li></ol>
+<p>核对位置：ReActAgent 第 1290、1332、1349、1385、1394 行；<a href="../../../../agentscope-core/src/main/java/io/agentscope/core/agent/AgentBase.java">AgentBase.java</a> 第 313、418、436 行。</p>
+<p>现在停在 <code>ReActAgent.doCall</code> 门口。下一段再看它如何取得本次 CallExecution、加入消息并进入 reasoning / acting 循环。</p></section>
+<section id="practice"><h2>用这个区别解释一个场景</h2><p>界面既要最终回复，又想实时显示模型输出和工具进度，应该接哪个入口？先想理由，再展开。</p>
+<details><summary>展开答案</summary><p>使用 streamEvents，因为它保留执行过程事件。call 走相同的底层实现，但只提取最终结果消息，过程事件已经被过滤。</p></details>
+<details><summary>如果 call 过滤了工具事件，工具还会执行吗？</summary><p>会。这里过滤的是向调用方输出的事件；工具是否执行，由底层模型结果、权限和工具执行流程决定。</p></details>
+<p>如果某个箭头不清楚，直接把那两个方法名发给我，我们只展开那一段。</p></section>
+<p><a href="0003-message-to-model.html">下一课：输入消息怎样走到模型 →</a></p>
+<footer>依据当前工作区源码静态核对。示例描述普通成功路径；中间件可以修改或短路流程。行号随本地编辑可能变化。</footer>
+</main></body></html>

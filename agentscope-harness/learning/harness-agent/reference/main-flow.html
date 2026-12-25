@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>HarnessAgent 调用路线速查</title><link rel="stylesheet" href="../assets/lesson.css"></head><body><main>
+<nav><a href="../lessons/0001-call-main-flow.html">第 1 课：调用入口</a><a href="../lessons/0002-shared-event-stream.html">第 2 课：统一事件流</a><a href="../lessons/0003-message-to-model.html">第 3 课：进入模型</a><a href="../RESOURCES.md">源码资源</a></nav>
+<div class="eyebrow">REFERENCE · 2026-10-24</div><h1>一次调用的源码路线</h1><p>先沿普通文本调用的正常路径阅读。错误、取消、恢复和结构化输出有各自分支，深入时再展开。</p>
+<section><h2>构建与运行分开读</h2><table><thead><tr><th>阶段</th><th>入口</th><th>要回答的问题</th></tr></thead><tbody>
+<tr><td>配置</td><td>builder() / model()</td><td>要使用什么模型和能力？</td></tr>
+<tr><td>装配</td><td>build() → buildInstance()</td><td>怎样把工具和中间件接到内部 ReActAgent？</td></tr>
+<tr><td>执行</td><td>call(...) 返回的 Mono 被订阅</td><td>本次输入怎样走到模型和工具，再返回结果？</td></tr></tbody></table></section>
+<section><h2>IDE 导航清单</h2><table><thead><tr><th>文件与定位</th><th>职责</th></tr></thead><tbody>
+<tr><td>HarnessAgent:733</td><td>call(String, ctx)：文本变成 UserMessage，再变成消息列表。</td></tr>
+<tr><td>HarnessAgent:737 / 1017</td><td>补齐会话 ID 和调用所需的默认环境。</td></tr>
+<tr><td>HarnessAgent:945</td><td>wrappedCall：订阅时按配置获取沙箱资源，执行内部调用，结束或取消时释放。</td></tr>
+<tr><td>ReActAgent:1101 / 1264</td><td>call → callInternal：以统一事件流执行，并从 AgentResultEvent 提取最终 Msg。</td></tr>
+<tr><td>ReActAgent:1290 / 1332</td><td>创建本次执行身份，把 ON_AGENT 中间件包在核心生命周期外。</td></tr>
+<tr><td>AgentBase:313</td><td>runLifecycle：进入生命周期管理，实际工作交给 doCall。</td></tr>
+<tr><td>ReActAgent:1521 / 2170</td><td>doCall → CallExecution.doCallInner：普通路径把输入加入当前上下文。</td></tr>
+<tr><td>ReActAgent:2741 / 2775 / 2790</td><td>coreAgent → executeIteration → reasoning：进入模型推理。</td></tr>
+<tr><td>ReActAgent:3455</td><td>acting：处理工具调用；正常完成后把结果带回后续推理，也有直接返回或暂停分支。</td></tr>
+<tr><td>ReActAgent:1385 / 1264</td><td>最终消息发布为 AgentResultEvent，再被 callInternal 提取。</td></tr></tbody></table>
+<p><a href="../../../src/main/java/io/agentscope/harness/agent/HarnessAgent.java">HarnessAgent 源码</a> · <a href="../../../../agentscope-core/src/main/java/io/agentscope/core/ReActAgent.java">ReActAgent 源码</a> · <a href="../../../../agentscope-core/src/main/java/io/agentscope/core/agent/AgentBase.java">AgentBase 源码</a></p></section>
+<section><h2>四个词先记住</h2><p><strong>delegate</strong>：被 HarnessAgent 持有、承担核心执行的 ReActAgent 对象。</p><p><strong>RuntimeContext</strong>：本次调用的身份与运行环境信息，例如 userId、sessionId。</p><p><strong>middleware</strong>：注册到执行链上的扩展逻辑，在相应阶段参与处理。</p><p><strong>Mono&lt;Msg&gt;</strong>：本次调用的响应式执行结果；成功有回复时产出一条 Msg，也可能空完成或报错。</p></section>
+<footer>本页依据本地源码静态核对。行号可能随编辑移动，可按方法名搜索。遇到不清楚的箭头，直接把两端的方法名发给我。</footer></main></body></html>

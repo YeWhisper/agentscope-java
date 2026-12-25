@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>读懂 HarnessAgent · 第 3 课</title><link rel="stylesheet" href="../assets/lesson.css"></head><body><main>
+<nav><a href="0002-shared-event-stream.html">上一课：统一事件流</a><a href="../reference/main-flow.html">源码速查</a><a href="#practice">检查理解</a></nav>
+<div class="eyebrow">HARNESSAGENT · LESSON 03 · 约 4 分钟</div><h1>输入消息怎样走到模型？</h1>
+<p class="lead">这次只追普通新调用：取得本次执行对象，把输入加入会话上下文，再组装模型请求。先假定没有上次遗留的待处理工具调用。</p>
+<section><h2>doCall 取得本次执行对象</h2><pre><code>CallExecution scope = scopeFrom(cv);</code></pre>
+<p>这是 ReActAgent.doCall 中的关键一行。<code>scope</code> 是本次调用的执行对象，持有当前会话状态、权限等运行数据。它已经由前面的生命周期准备好，这里从 Reactor Context 中取出。</p>
+<p>同一个 ReActAgent 可以服务不同会话，执行时需要知道当前处理的是哪一个。会话身份由 RuntimeContext 携带，实际会话状态放在本次执行对象的 <code>state</code> 中。</p>
+<p>随后调用 <code>scope.doCallInner(msgs)</code>。正常有结果时，外面还通过 <code>saveStateToSession(scope).thenReturn(result)</code> 保存状态并返回结果；源码另外处理错误及空结果。</p>
+<p class="muted">源码：<a href="../../../../agentscope-core/src/main/java/io/agentscope/core/ReActAgent.java">ReActAgent.java</a> 第 732、920、1521 行。</p></section>
+<section><h2>把本次输入放进当前会话</h2><p>doCallInner 检查当前会话有没有尚未完成的工具调用。没有时走这段：</p>
+<pre><code>if (pendingIds.isEmpty()) {
+    addToContext(msgs);
+    return coreAgent();
+}</code></pre><p>其中 addToContext 的主体是：</p><pre><code>if (msgs != null) {
+    state.contextMutable().addAll(msgs);
+}</code></pre>
+<div class="callout"><strong>msgs 是本次输入；state 中的会话上下文承载当前对话。</strong>两者不能直接画等号。模型输入会基于上下文、系统信息和扩展处理来构建。</div>
+<p>例如同一会话里先说“我叫小王”，再问“我叫什么”，本次 msgs 只包含后一句；会话上下文让先前的信息有机会被带入本次模型请求。实际送给模型的内容仍受上下文选择、压缩及其他处理影响。</p>
+<p class="muted">定位：第 2183、2730 行。存在待处理工具时会进入其他恢复路径，本课先不展开。</p></section>
+<section><h2>从第 0 轮开始推理</h2><pre><code>private Mono&lt;Msg&gt; coreAgent() {
+    return settleSession(executeIteration(0));
+}
+
+private Mono&lt;Msg&gt; executeIteration(int iter) {
+    return reasoning(iter, false);
+}</code></pre>
+<p><code>0</code> 是本次执行的起始迭代编号。<code>settleSession</code> 处理结果后的会话收尾或继续执行判断；这一遍先跟内侧的 <code>executeIteration → reasoning</code>。</p>
+<p>reasoning 准备三类信息：</p><table><thead><tr><th>内容</th><th>含义</th></tr></thead><tbody>
+<tr><td>messages</td><td>模型要阅读的消息输入；可以包含系统信息和当前对话内容。</td></tr>
+<tr><td>tools</td><td>本轮可用工具的描述与参数结构，让模型知道能请求哪些工具。</td></tr>
+<tr><td>options</td><td>本轮生成参数。</td></tr></tbody></table>
+<p>之后依次经过推理中间件、模型调用中间件和请求准备，进入模型流式接口。工具描述进入请求，还不代表工具已经执行。</p>
+<p class="muted">定位：第 2741、2775、2790、2848、3055、3099、3113 行。</p></section>
+<section><h2>找到模型流式接口这一行</h2><p>沿 preparedModelCallStream 到第 3204 行：</p><pre><code>SessionModels.wrap(mci.model(), rc, "REASONING").stream(
+        mci.messages(), mci.tools(), mci.options())</code></pre>
+<p><code>mci</code> 是经过前面处理的模型调用输入。这里调用被会话功能包装的模型接口，随后逐块处理模型输出，累积成消息并产生事件。</p>
+<ol class="flow"><li>doCall：取得本次 CallExecution。</li><li>doCallInner：把本次输入加入会话上下文。</li><li>coreAgent → executeIteration：开始第 0 轮。</li><li>reasoning：准备消息、工具描述及生成参数。</li><li>reasoningStream → modelCallStream：经过对应中间件和请求准备。</li><li>preparedModelCallStream：调用模型的 stream 接口，处理返回的片段。</li></ol>
+<p>下一段从模型返回的消息继续：普通回答怎样结束，工具请求怎样进入 acting。</p></section>
+<section id="practice"><h2>解释一个多轮场景</h2><p>同一会话先说“我叫小王”，再问“我叫什么”。第二次传入的 msgs 只有问句，模型为什么还有机会知道名字？</p>
+<details><summary>展开答案</summary><p>本次输入会加入已有的会话上下文，模型请求由上下文等信息组装。前一轮的信息有机会随请求一起进入模型；具体是否保留还取决于上下文处理。</p></details>
+<details><summary>tools 进入模型请求时，Java 工具已经执行了吗？</summary><p>还没有。这里提供的是工具描述和参数结构。模型可以据此返回工具调用请求，后面的 acting 流程再处理执行。</p></details>
+<p>如果 scope、state 和 msgs 的关系还不清楚，直接告诉我卡在哪两个对象之间。</p></section>
+<footer>依据当前工作区源码静态核对，未调用真实模型。展示的是无待处理工具的普通路径。</footer></main></body></html>

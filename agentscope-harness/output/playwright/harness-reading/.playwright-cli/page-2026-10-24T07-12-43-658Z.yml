@@ -1,0 +1,93 @@
+- main [ref=e2]:
+  - navigation [ref=e3]:
+    - link "从入口读" [ref=e4] [cursor=pointer]:
+      - /url: "#entry"
+    - link "看调用路线" [ref=e5] [cursor=pointer]:
+      - /url: "#route"
+    - link "检查理解" [ref=e6] [cursor=pointer]:
+      - /url: "#practice"
+    - link "源码速查" [ref=e7] [cursor=pointer]:
+      - /url: ../reference/main-flow.html
+  - generic [ref=e8]: HARNESSAGENT · LESSON 01 · 约 5 分钟
+  - heading "一条消息，怎样走到回复？" [level=1] [ref=e9]
+  - paragraph [ref=e10]: 今天只抓住一条线：外层 HarnessAgent 准备运行环境，内部 ReActAgent 执行模型与工具循环，最后把回复交回来。
+  - generic [ref=e11]:
+    - heading "先认出核心对象" [level=2] [ref=e12]
+    - code [ref=e14]: private final ReActAgent delegate;
+    - paragraph [ref=e15]:
+      - text: 这就是 HarnessAgent 里面持有的核心 Agent。读到
+      - code [ref=e16]: delegate.call(...)
+      - text: ，就理解为“请内部那个 ReActAgent 处理这次输入”。
+    - paragraph [ref=e17]:
+      - text: 构建时，Builder 把工具和中间件装进内部 Builder，再调用
+      - code [ref=e18]: inner.build()
+      - text: 得到这个对象。中间件可以在后续执行的相应阶段参与处理。
+    - paragraph [ref=e19]: 源码：HarnessAgent 第 131、1218、2688、3118 行。先记关系，不展开各个组件。
+  - generic [ref=e20]:
+    - heading "只读这一小段入口" [level=2] [ref=e21]
+    - paragraph [ref=e22]: 字符串输入先包装成 UserMessage，然后转成消息列表，最终到达这个重载：
+    - code [ref=e24]: "public Mono<Msg> call(List<Msg> msgs, RuntimeContext ctx) { RuntimeContext effective = ensureSessionDefaults(ctx != null ? ctx : RuntimeContext.empty()); return wrappedCall(msgs, effective, () -> delegate.call(msgs, effective)); }"
+    - paragraph [ref=e25]:
+      - strong [ref=e26]: msgs
+      - text: 是本次消息；
+      - strong [ref=e27]: ctx
+      - text: 携带用户、会话等调用信息；
+      - strong [ref=e28]: effective
+      - text: 是补齐默认值后实际使用的上下文。
+    - paragraph [ref=e29]:
+      - code [ref=e30]: wrappedCall
+      - text: 把资源管理包在内部调用外面。配置了沙箱生命周期组件时，它负责获取和释放本次调用使用的资源。
+    - generic [ref=e31]:
+      - code [ref=e32]: () -> delegate.call(...)
+      - text: 是传入一份“稍后执行的动作”。
+      - code [ref=e33]: wrappedCall
+      - text: 内部会在订阅触发后通过
+      - code [ref=e34]: inner.get()
+      - text: 调用它。外面的
+      - code [ref=e35]: ensureSessionDefaults(...)
+      - text: 在调用入口时就会执行。
+    - paragraph [ref=e36]:
+      - text: 本例中，仅调用
+      - code [ref=e37]: agent.call(...)
+      - text: 得到 Mono，还没有发出模型请求。订阅才驱动后续执行；普通 main 程序里的
+      - code [ref=e38]: block()
+      - text: 也会订阅并等待结果，响应式服务中通常把 Mono 返回给框架订阅。
+    - paragraph [ref=e39]:
+      - link "主要阅读材料：HarnessAgent.java" [ref=e40] [cursor=pointer]:
+        - /url: ../../../src/main/java/io/agentscope/harness/agent/HarnessAgent.java
+      - text: ，定位第 733、737、945、1017 行。
+  - generic [ref=e41]:
+    - heading "把正常路径走一遍" [level=2] [ref=e42]
+    - list [ref=e43]:
+      - listitem [ref=e44]:
+        - strong [ref=e45]: 输入进入 HarnessAgent。
+        - text: 文本 → UserMessage → List<Msg>，补齐调用上下文。
+      - listitem [ref=e46]:
+        - strong [ref=e47]: 订阅启动执行。
+        - text: wrappedCall 获取所需资源，再执行 delegate.call。
+      - listitem [ref=e48]:
+        - strong [ref=e49]: 进入 ReActAgent 的统一执行流。
+        - text: 建立执行身份，经过 ON_AGENT 中间件和 runLifecycle；调用准备阶段恢复或创建当前会话状态。
+      - listitem [ref=e50]:
+        - strong [ref=e51]: 进入推理。
+        - text: 普通路径把输入加入上下文，沿 coreAgent → executeIteration → reasoning 调用模型。相关中间件会参与相应阶段。
+      - listitem [ref=e52]:
+        - strong [ref=e53]: 根据模型结果继续。
+        - text: 普通回答可结束；如果请求工具，则进入 acting，处理工具调用，通常将工具结果带回下一轮推理。遇到迭代上限、权限等待或中断有额外分支。
+      - listitem [ref=e54]:
+        - strong [ref=e55]: 把回复带回调用方。
+        - text: 生命周期处理收尾；最终消息进入 AgentResultEvent，callInternal 从事件流取出 Msg；外层释放本次取得的资源。
+    - paragraph [ref=e56]:
+      - link "打开源码速查，按方法名逐个跳转 →" [ref=e57] [cursor=pointer]:
+        - /url: ../reference/main-flow.html
+  - generic [ref=e58]:
+    - heading "停一下，自己说一遍" [level=2] [ref=e59]
+    - paragraph [ref=e60]: 先用自己的话回答，再展开核对。答不出来时，把卡住的那句话发给我。
+    - group [ref=e61]:
+      - generic "只写 agent.call(...)，模型已经开始请求了吗？" [active] [ref=e62] [cursor=pointer]
+      - paragraph [ref=e68]: 本例还没有。入口已经补齐上下文，但核心执行还在返回的 Mono 里，订阅才会驱动资源获取和后续模型调用。
+    - group [ref=e63]:
+      - generic "模型决定调用工具后，要去哪个类继续追？" [ref=e64] [cursor=pointer]
+    - group [ref=e65]:
+      - generic "skillCurator 应该放在这条路线的哪里理解？" [ref=e66] [cursor=pointer]
+  - generic [ref=e67]: 依据 2026-10-24 当前工作区源码整理；未运行真实模型调用。本课只讲正常调用的主要路线。下一步可逐句拆解 wrappedCall 中的 Mono.using。

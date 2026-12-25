@@ -141,3 +141,5 @@ playwright-report/
 !.env.example
 !.env.sample
 !.env.template
+
+graphify-out/

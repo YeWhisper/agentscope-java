@@ -1,4 +1,5 @@
 README.md
+README-zh.md
 scripts/**
 node_modules/**
 _build/**
